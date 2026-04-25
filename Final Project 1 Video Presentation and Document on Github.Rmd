@@ -1,0 +1,225 @@
+---
+title: "Final Project 1: Video Presentation and Document on Github"
+output:
+  pdf_document: default
+  html_document: default
+date: "2026-04-25"
+---
+
+```{r libraries, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(lubridate)
+library(janitor)
+```
+
+
+## Importing and cleaning data
+
+This data used is publicly available from <https://catalog.data.gov/dataset>. It is a list of NYC shooting incidents from 2006 to end of 2025.
+The data set contains data for the shootings date and location, and information about the perpetrator and victim.
+This data will be used for further analysis.
+
+
+Importing the data.
+```{r setup, message=FALSE, warning=FALSE}
+library(tidyverse)
+
+nypd_shooting <- read_csv(
+  "https://data.cityofnewyork.us/api/views/833y-fsy8/rows.csv?accessType=DOWNLOAD")
+
+```
+
+
+
+Preview of columns and data within the data set with glimpse() and summary().
+```{r preview}
+glimpse(nypd_shooting)
+summary(nypd_shooting)
+
+```
+
+
+
+At first pass, cleaning includes keeping only the necessary data with select() that are not extraneous.
+I make the column names lowercase with clean_names() for readability.
+I then update the dates from characters to date object with mdy().
+```{r tidy_first_pass, message=FALSE, warning=FALSE}
+library(janitor)
+library(lubridate)
+
+nypd_short <- nypd_shooting |>
+  clean_names() |>
+  select(occur_date, occur_time, boro,
+         perp_age_group, perp_sex, perp_race,
+         vic_age_group, vic_sex, vic_race) |>
+  mutate(occur_date = mdy(occur_date))
+
+```
+
+
+
+Majority of the columns are not in the correct format and need to be converted to categorical using factor().
+```{r tidy_categorical}
+nypd_short2 <- nypd_short |>
+  mutate(boro = factor(boro),
+         perp_age_group = factor(perp_age_group),
+         perp_sex = factor(perp_sex),
+         perp_race = factor(perp_race),
+         vic_age_group = factor(vic_age_group),
+         vic_sex = factor(vic_sex),
+         vic_race = factor(vic_race))
+```
+
+
+
+I search the data set again after cleaning and look for missing data this time.
+```{r summary(nypd_short2)}
+summary(nypd_short2)
+table(nypd_short2$perp_age_group)
+table(nypd_short2$vic_age_group)
+```
+
+
+### Summary
+
+Based on the summary report,there is large amount of missing data as NA in the perp columns. This is likely because the perpetrator is unknown. I can see there are a mixture of missing data, particularly in the age, race, and sex columns. The missing data is coded as NA, unknown/U, and (null). All these values might represent the same thing, unspecified data. In the future, I would re-code "NA", "unknown", and "(null)" to the same value.
+
+Upon further inspection into per_age_group with table(), I noticed that some categories fit the normal structure and some didn't. It has the standard age range of <18, 18-24, 25-44, 45-64, 65+, with outliers like 1020, 1028, 2021, etc. I would remove the entire row for outliers like this. Then I would do the same for vic_age_group.
+
+
+## Visualing data, graph 1
+
+The simplest analysis would be to start by looking at shootings by borough. I use ggplot() to make a bar graph.
+To improve the readability, I reordered the x axis by count and add bar color by boro.
+```{r shootings_by_boro}
+
+nypd_short2 |>
+  count(boro) |>
+  ggplot(aes(x = reorder(boro, -n), y = n, fill = boro)) +
+    geom_col() +
+    labs(x = "Borough", y = "Number of Shootings",
+         title ="NYPD Reported Shooting Incidents by Borough (2006-2025)") +
+    theme_minimal()
+
+
+```
+This graph shows the difference in shooting incidents between boroughs in NYC. It could indicate areas with the highest crime rate. But, it is possible that differences are due to more policing or simply because of the population size. Cost of living has a big role and it would be interesting to overlay the median house cost for each borough. 
+
+
+
+## Visualing data, graph 2
+
+I thought it be interesting to see which months have an uptick in shooting or if there is minimal change throughout the months.
+I convert the existing date data to just months. I count the number of months that there is a shooting, then plot the month on the x axis and count on the y axis.
+```{r shooting_by_months}
+
+nypd_short2month <- nypd_short2 |>
+  mutate(date_month = month(occur_date, label = TRUE))
+
+nypd_short2month |>
+  count(date_month) |>
+  ggplot(aes(x = date_month, y = n, group =1 )) +
+    geom_point(color = "red", size = 2) +
+    geom_line(color = "red", linewidth = 1.5) +
+    labs(x = "Month", y = "Number of Shootings",
+         title ="NYPD Reported Shooting Incidents by Month (2006-2025)") +
+    theme_minimal()
+
+
+```
+Since 2006, the graph shows the peak seasons for shootings incidents in NYC. It it very clear that the peak is from June to August. I'd be interested to see this broken down by year to see if it changes over time. Additionally, I'd like to overlay the monthly average temperature so see if it coincides well with warmer months in NYC.
+
+
+
+## Modeling data
+
+I thought the number of shootings by borough graph was interesting and wanted to see if there was an association between cost of living and shootings. I looked for a data set of median income by borough and had trouble finding one. The easiest data to find was median home sale price. 
+
+First I import. The data has info for "1, 2, or 3 family homes", but I am only interested in single family homes and filter for "01 ONE FAMILY HOMES" or "01 ONE FAMILY DWELLINGS".
+Then I noticed that the "BOROUGH" column sometime switches between names and numbers to represent the same thing so I convert it to a common name. 
+I select just the columns I'm interested in.
+I have the number of sales for each neighborhood in a given borough, but I want just a mean sale price per borough per year. I then calculate the weighted mean from the number of sales of all the neighborhoods in a borough. 
+```{r boro_median_home_price}
+home_price <- read.csv(
+  "https://data.cityofnewyork.us/api/views/5ebm-myj7/rows.csv?accessType=DOWNLOAD")
+
+home_price_short <- home_price |>
+  filter(TYPE.OF.HOME %in% c("01 ONE FAMILY HOMES", "01 ONE FAMILY DWELLINGS")) |>  
+  mutate(BOROUGH = case_when(BOROUGH == "1" ~ "MANHATTAN", BOROUGH == "2" ~ "BRONX",
+                             BOROUGH == "3" ~ "BROOKLYN", BOROUGH == "4" ~ "QUEENS",
+                             BOROUGH == "5" ~ "STATEN ISLAND", TRUE ~ as.character(BOROUGH))) |>
+
+  select(BOROUGH,NEIGHBORHOOD, NUMBER.OF.SALES, MEDIAN.SALE.PRICE, YEAR) |>
+  group_by(BOROUGH, YEAR)|>
+  summarise(WEIGHTED.MEAN.SALE.PRICE = weighted.mean(MEDIAN.SALE.PRICE, NUMBER.OF.SALES),
+            .groups = "drop")
+
+```
+
+
+
+I now need to combine both data sets. I take the shooting data, pull out the year from the date data. Then I group by boro, year, and shootings.
+I match column titles so the sets can be combined.
+```{r boro_shootings}
+shootings_short2year <- nypd_short2 |>
+  mutate(YEAR = year(occur_date)) |>
+  group_by(boro, YEAR) |>
+  summarise(shootings = n(), .groups = "drop") |>
+  rename(BOROUGH = boro, SHOOTINGS = shootings)
+```
+
+
+
+I combine the data sets with full_join and match up borough, year.
+```{r combining}
+combined <- shootings_short2year |>
+  full_join(home_price_short, by = c("BOROUGH", "YEAR"))
+```
+
+
+
+Ultimately, I want to ask is there relationship between shootings and housing prices from 2010 to 2024 data.
+To do this, I remove data with NA to clean it up, run a linear regression model with lm, and summarize the data.
+For visualizing, I graph total shootings indecent by median housing prices of each year and color the different boroughs so you can see where the housing prices fall. 
+```{r linear_regression}
+model_data <- combined |>
+  filter(!is.na(WEIGHTED.MEAN.SALE.PRICE),!is.na(SHOOTINGS))
+
+model <- lm(SHOOTINGS ~ WEIGHTED.MEAN.SALE.PRICE, data = model_data)
+
+summary(model)
+
+ggplot(model_data, aes(x = SHOOTINGS, y = WEIGHTED.MEAN.SALE.PRICE)) +
+  geom_point(aes(fill = BOROUGH),shape = 21, size =3) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+  labs(x = "Number of Shootings", y = "Median Home Sale Price ($)",
+       title ="Home Sale Price by Shootings (2010-2024)") +
+  theme_minimal()
+
+```
+
+I used a linear regression model to look at the relationship between shooting incidents per year and median home sale price, each year from 2010 to 2024. The model estimates the change in shooting incidents for changing home prices. The model gives a negative (-1.635e-05) slope, suggesting as shootings increase, the median home sale price decreases. However, the p value of 0.0939 indicates this is not statistically significant. Furthermore the model does not strongly explain the variation in housing prices (R2 = 0.041).  
+
+
+
+### Summary
+
+This data set weakly indicate that housing prices predict the number of shooting. Other unknown factors seem to play a larger role than expected and it raises some additional questions. There may be more differences that are not taken into account when look at the boroughs. Population density and the total size of the borough could play a role. Another factor is some boroughs have more policing activity or departments in that area. Adding more variables, such as population and number of departments, can help the model form a stronger relationship. 
+
+Another factor in my data set is time. I am looking over a period of 14 years. This might be adding more noise to the data. A lot can change over time as the city developes.  New police chiefs or city governors can have different priorities and funding can change. Overall, while there is a relationship, there are other factors that need to be added to strengthen the model to fully understand the associations I am seeing.
+
+
+
+## Conclusion
+
+This project started by looking at shootings by borough and shootings by month. I was interested in exploring more into why certain boroughs (or months) have higher shooting incidents. As one possible explanation, I compared median housing sale prices to shooting incidents over 14 years. While there is a weak trend, the linear regression suggests housing price is not a strong predictor.
+
+There are multiple possible sources of bias. A personal bias would be my assumption and preconvienced notions about crimes and neighborhoods. I have a bias that areas with higher crime are less desirable areas and neighborhoods to live in. Therefore, I assumed that those places are more likely to be in a bad area and run down, and ultimately have a lower home price. This bias influenced why I looked into this comparison in the first place, and has likely shaped my interpretation of the results. I think this shows how preconceived notions can influence people even before seeing the data. 
+
+At the data level, another bias is in the police reporting. There was a significant amount of NA's or unknowns for the perpetrator data. It is important to note that the perpetrator is not always caught and that can cause the NA'ed data. Uncaught perpetrators could be more common in certain boroughs and indicate understaffed departments. A borough with understaffed police can report less incidents but have a similar crime rate to the other boroughs. This can influence my data set if higher priced areas have a different level of policing than the lower priced areas. It is possible that policing strategies complicate the association between shootings and housing price.
+
+
+```{r info}
+sessionInfo()
+```
+

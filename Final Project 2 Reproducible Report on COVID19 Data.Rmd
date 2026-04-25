@@ -1,0 +1,326 @@
+---
+title: 'Final Project 2: Reproducible Report on COVID19 Data'
+output:
+  pdf_document: default
+  html_document: default
+date: "2026-04-25"
+---
+
+
+```{r libraries, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(lubridate)
+library(zoo)
+```
+
+## Import, Tidy, and Analyze
+Assign the first half the raw url to the variable url_in.
+Assign the second half of the raw url to the part that points the specific CSV.
+Concatenate the variables together to make the functional raw url to the CSV.
+Import full url of CSVs.
+
+```{r urlsetup, message=FALSE, warning=FALSE}
+library(tidyverse)
+
+url_in <- str_c("https://raw.githubusercontent.com/CSSEGISandData/COVID-19/",
+"refs/heads/master/csse_covid_19_data/csse_covid_19_time_series/")
+
+file_name <- c("time_series_covid19_confirmed_US.csv",
+                 "time_series_covid19_confirmed_global.csv",
+                 "time_series_covid19_deaths_US.csv",
+                 "time_series_covid19_deaths_global.csv")
+
+urls <- str_c(url_in, file_name)
+
+us_cases <- read_csv(urls[1])
+us_deaths <- read_csv(urls[3])
+global_case <- read_csv(urls[2])
+global_deaths <- read_csv(urls[4])
+
+```
+
+
+Mutate the global data.
+Pivot_longer to transform the dates into each row of 1 column (all the headers execpt province, country, lat, long).
+Change the name of the new column to Date.
+Change the name of values associated with the previous columns to deaths or cases.
+Remove unnecessary data like lat and long.
+
+```{r cleanlistglobal}
+
+global_deaths <- global_deaths |>
+  pivot_longer(cols = -c(`Province/State`, `Country/Region`, Lat, Long), 
+               names_to = "Date", values_to = "Deaths") |>
+  select(-c(Lat,Long))
+
+global_case <- global_case |>
+  pivot_longer(cols = -c(`Province/State`, `Country/Region`, Lat, Long),
+               names_to = "Date", values_to = "Cases") |>
+  select(-c(Lat,Long))
+
+```
+
+
+Combining the cases and deaths per date.
+Rename country and state column to a readable format.
+Convert dates to a date object.
+
+```{r combiningglobal, message=FALSE, warning=FALSE}
+library(lubridate)
+
+global <- global_case |>
+  full_join(global_deaths) |>
+  rename(Country_Region = `Country/Region`,
+         Province_State = `Province/State`) |>
+  mutate(Date = mdy(Date))
+
+
+```
+
+
+Filter and keep cases that are greater than 0.
+
+```{r filteringglobal}
+global <- global |>
+  filter(Cases > 0)
+
+```
+
+
+Summary of new list.
+
+```{r summaryglobal}
+glimpse(global)
+```
+
+
+Mutating US data.
+For us_deaths, keep all the columns from UID to population, then pivot_longer the dates.
+Keep only useful data from Admin2 to Deaths columns.
+Convert date text to date object.
+remove lat and long columns.
+
+Now we do the same for us_cases.
+keep all the columns from UID to Combined_Key, then pivot_longer the dates.
+Keep only useful data from Admin2 to Cases columns.
+Convert date text to date object.
+remove lat and long columns.
+
+```{r cleanlistus}
+
+us_deaths <- us_deaths |>
+  pivot_longer(cols = -(UID:Population),
+               names_to = "Date",
+               values_to = "Deaths") |>
+  select(Admin2:Deaths) |>
+  mutate(Date = mdy(Date)) |>
+  select(-c(Lat, Long_))
+
+us_cases <- us_cases |>
+  pivot_longer(cols = -(UID:Combined_Key),
+               names_to = "Date",
+               values_to = "Cases") |>
+  select(Admin2:Cases) |>
+  mutate(Date = mdy(Date)) |>
+  select(-c(Lat, Long_))
+
+```
+
+
+Combine us_deaths and us_cases by date into 1 full list with a population column.
+
+```{r combiningus, message=FALSE, warning=FALSE}
+us <- us_cases |>
+  full_join(us_deaths)
+```
+
+
+Filter and keep cases and deaths that are greater than 0.
+
+```{r filteringus}
+us <- us |>
+  filter(Cases > 0, Deaths >= 0)
+
+```
+
+
+Going forward, I will focus on the us data. Particularly interested in the data by a given state.
+Group by US state and date so that I collapse all the counties to just the state, for each date.
+Then I sum all the cases, death, and population of counties to get just state data by date.
+
+```{r bystate, message=FALSE, warning=FALSE}
+us_by_state <- us |>
+  group_by(Province_State, Country_Region, Date) |>
+  summarize(Cases = sum(Cases), Deaths = sum(Deaths), Population = sum(Population)) |>
+  ungroup()
+
+```
+
+
+For future visualizations, I will be looking at states with their timezone, i.e. eastern, central, mountain, and pacific.
+To add the timezone, I make a list of states corresponding to each timezone.
+Mutate us_by_state to add a timezone column, search the Province_State column, and when the value matches the
+state within 1 of the 4 list, return timezone corresponding to that list.
+
+```{r bystatetimezone}
+
+pacific <- c("California", "Oregon", "Washington", "Nevada")
+mountain <- c("Arizona", "Colorado", "Idaho", "Montana", "New Mexico", 
+              "Utah", "Wyoming")
+central <- c("Alabama", "Arkansas", "Illinois", "Iowa", "Kansas", "Louisiana",
+             "Minnesota", "Mississippi", "Missouri", "Nebraska", "North Dakota",
+             "Oklahoma", "South Dakota", "Tennessee", "Texas", "Wisconsin")
+eastern <- c("Connecticut", "Delaware", "Florida", "Georgia", "Indiana",
+             "Kentucky", "Maine", "Maryland", "Massachusetts", "Michigan",
+             "New Hampshire", "New Jersey", "New York", "North Carolina",
+             "Ohio", "Pennsylvania", "Rhode Island", "South Carolina", 
+             "Vermont", "Virginia", "West Virginia", "District of Columbia")
+
+us_by_state <- us_by_state |>
+  mutate(timezone = case_when(Province_State %in% pacific ~ "Pacific", 
+                              Province_State %in% mountain ~ "Mountain", 
+                              Province_State %in% central ~ "Central",
+                              Province_State %in% eastern ~ "Eastern", 
+                              TRUE ~ "Other"))
+
+```
+
+
+Now that I have the timezone column in place, I want to look at total cases (or deaths) per state.
+Use max to find the greatest number of cases, deaths, and population of a given state.
+create 2 new columns to normalize by each state's population for cases and deaths.
+
+```{r bystatetotal, message=FALSE, warning=FALSE}
+us_by_state_total <- us_by_state |>
+  group_by(Province_State, timezone) |>
+  summarize(Cases = max(Cases), Deaths = max(Deaths), Population = max(Population)) |>
+  ungroup() |>
+  mutate(Cases_per_1000 = 1000*Cases/Population, Deaths_per_1000 = 1000*Deaths/Population) |>
+  filter(Population > 0)
+
+```
+
+
+## Graph 1
+Now that I have cumulative cases for each state with timezone, I can make a bar graph of all 50 states.
+States are on the x-axis and cases on the y-axis. X-axis is reordered in descending order. Color the bars by timezones to visually organize the states by timezone they are in.
+Altered the label size and angle for readability. 
+
+```{r graphstatetotal}
+us_by_state_total |>
+  ggplot(aes(x = reorder(Province_State, -Cases_per_1000), y = Cases_per_1000, fill = timezone)) +
+    geom_col() +
+    labs(x = "State", y = "Cases per 1,000 People",
+         title ="US State/Territory COVID-19 Cases per 1,000 Population (2020-2023)") +
+    theme_minimal() +
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust =1), legend.position = "bottom")
+```
+
+### Summary
+The results are perplexing because I can't see a distinct trend. Eastern states and central states seem to have more cases per capita while pacific state states have less cases per capita. My assumption was that coastal states with large populations would occupy the top 5 most cases. However, this doesn't seem to be the case. This graph illustrates that states were seeing similar levels of cumulative COVID cases because majority of states fall within the 250-350 cases per 1,000 people range. This could happen from combination of factors. For example, state wide precautions to prevent COVID spread and state wide testing capacities could be similar across the US. Further analysis should be done to see if there is a common thread among the top cases sates and what they were doing differently.
+
+
+From Graph 1, I manually pull out the state for each timezone that has the highest number of cases per 1,000 people.
+This is Rhode Island, Alaska, Utah, North Dakota, and California. With these 5 states, I want to look at how new cases changes over time.
+Group by state, then sort the list by state and date. Calculate the new cases and deaths with the lag function. Normalize to each states population.
+Filter new cases and deaths >= 0 to avoid negative values.
+
+```{r bystatenew}
+us_by_state_new <- us_by_state |>
+  group_by(Province_State) |>
+  arrange(Province_State,Date) |>
+  mutate(New_Cases = Cases - lag(Cases), New_Deaths = Deaths - lag(Deaths),
+         New_Cases_per_1m = 1000000*New_Cases/Population, 
+         New_Deaths_per_1m = 1000000*New_Deaths/Population) |>
+  filter(Population >0, New_Cases >= 0, New_Deaths >= 0) |>
+  ungroup()
+```
+
+
+After looking through the new list, I noticed that there is a decent amount of days with 0 new cases or deaths. This could be due factors such as the health department not publishing data every day or delayed due to the weekends. Because of this, I decide the 14 day rolling average is a better depiction with less noise and jumpy lines.
+Using the zoo package, I calculate the rolling average of the previous 14 days in a new column with rollmean().
+
+```{r bystaterolling, message=FALSE, warning=FALSE}
+
+head(table(us_by_state_new$New_Cases_per_1m))
+
+library(zoo)
+
+us_by_state_new2 <- us_by_state_new |>
+  group_by(Province_State) |>
+  arrange(Province_State, Date) |>
+  mutate(New_Cases_per_1m_Rolling = rollmean(New_Cases_per_1m, 14, fill = NA, align = "right")) |>
+  ungroup()
+
+```
+
+
+## Graph 2
+With the 14 day rolling average data, now I can graph the new cases per 1million people over time.
+I filter for Rhode Island, Alaska, Utah, North Dakota, and California and plot the cases on y-axis and date on x-axis.
+Changed the axis for readability and try to match the colors of the lines to Graph 1.
+
+```{r graphstatetrend, message=FALSE, warning=FALSE}
+us_by_state_new2 |>
+  filter(Province_State %in% c("Rhode Island", "Alaska", "Utah", "North Dakota", "California")) |>
+  ggplot(aes(x = Date, y = New_Cases_per_1m_Rolling)) +
+  geom_line(aes(color = Province_State), linewidth = 1.2) +
+  labs(x = "Date (2020-2023)", y = "New Cases per 1 million People (14 day avg)",
+       title ="COVID-19 Trend by State") +
+  theme_minimal() +
+  scale_color_manual(values = c("Rhode Island" = "goldenrod", 
+                                "Alaska" = "royalblue", "Utah" = "seagreen", 
+                                "North Dakota" = "tomato", "California" = "magenta"))
+```
+
+### Summary
+Given that Alaska was #2 on the Graph 1, I expected it to have a larger peak at the start of 2022. It is possible states batched and reported cases for a couple days all at once. Interestingly, you can you see which states had an early infection period and how quickly they recovered. Rhode island had the first small spike in 2020 before any of the states. Then North Dakota and Utah cases surged quicker than other states in late 2020. Even though Utah surged earlier, the state was slow to recover and reduce infections in 2021. In early 2022, all states had the biggest spike in new cases. Doing some external research, this aligns with the spread of the omicron variant. Rhode Island had the biggest spike in 2022. This state is the smallest by land area; therefore, I hypothesize that the Rhode Island has greater person to person contact than other states. Finally, North Dakota and Alaska are consistently ranked in the 5 least populated states, but seemingly show high levels of new COVID cases. I hypothesize these 2 states likely report multiple days of cases/deaths into a single report.
+
+
+## Model 1
+For modeling regression relationships, I want to know if having more COVID cases indicates more deaths across US states. I'd like to know if there is a strong relationship just simply by having more cases or if other factors play a large role. 
+I use the us_by_state_total list for cumulative COVID cases and deaths per states population.
+Use lm() to model the relationship. Add a scatter blot to graph cases by deaths. Overlay the regression line with geom_smooth() and lm method.
+Update labels for readability.
+
+```{r regression}
+model_data <- us_by_state_total
+model <- lm(Deaths_per_1000 ~ Cases_per_1000, data = model_data)
+
+summary(model)
+
+ggplot(model_data, aes(x = Cases_per_1000, y = Deaths_per_1000)) +
+  geom_point(aes(fill = timezone),shape = 21, size =5) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+  labs(x = "Cases per 1,000 People", y = "Deaths per 1,000 People",
+       title ="Cumulative COVID Cases by Deaths per Capita") +
+  theme_minimal()
+
+```
+
+### Summary
+The model suggest that there is a strong correlation, more cases per capita predicts more deaths per capita due to the p < 0.0001. One thing to note is that the r2 value is only 0.256. A smaller fraction than I expect. Only 26% of the variation is explained by the COVID cases per capita. The relationship is significant but there is variation not accounted for by this model. 
+
+## Conclusion
+The biggest bias I saw in the data was in the reporting strategies of each state. I hypothesize some states did not report on weekends or collected multiple days worth of cases/deaths and reported them on one day. Based on the new cases over time data, I noticed a pattern in some states with a stretch of days with 0 case followed by a day with many cases. It would be hard avoid this bias given that many agencies are reporting to create this US state source. Furthermore, it would be difficult to correct this error in the data without knowing which states did this and over how long of a period. 
+
+Next, the number of reported cases depends on the how well each state was at provide testing for people. I believe different states put varying level of resources and capital into testing. Due to funding and infrastructure, the level of testing have to vary by state. This biases some states and not others.
+
+A bias in my analysis showed up in the new cases over time graph. Because I was looking at only new cases, I filtered out cases that were <= 0. Due to data corrections, the number of cases reported could decrease, but to avoid confusion and confounding my rolling average calculations, I filtered out negative new cases. My graph therefore trends toward more cases than actually seen. 
+
+Finally for the model, biases in the analysis arise because the r2 value is quite small. My model does not take into account many contributing variables. There are many differences between the states. For example, states will have different access to healthcare. Vaccination rates will also be different between states. I believe anti-vaccination was on the rise during this time period. Additionally, some states were stricter or laxer on lockdown mandates and enforcing those mandates. All in all, these factors affect the number of cases and deaths, but my model is simple and naively does not account for this. 
+
+
+```{r info}
+sessionInfo()
+```
+
+
+
+
+
+
+
+
+
+
