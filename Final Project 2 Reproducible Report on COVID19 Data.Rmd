@@ -6,6 +6,8 @@ output:
 date: "2026-04-25"
 ---
 
+## Goal 
+My goal is to 1) compare the total COVID cases across US states and timezone, 2) pick out and further analyze just the states in each timezone with the greatest number of cases, and 3) model cases by deaths for each state.
 
 ```{r libraries, message=FALSE, warning=FALSE}
 library(tidyverse)
@@ -14,6 +16,7 @@ library(zoo)
 ```
 
 ## Import, Tidy, and Analyze
+The source of the data is John Hopkins COVID-19 data for the US and global from 2020 to 2023.
 Assign the first half the raw url to the variable url_in.
 Assign the second half of the raw url to the part that points the specific CSV.
 Concatenate the variables together to make the functional raw url to the CSV.
